@@ -1,0 +1,44 @@
+.sg-wrap{min-height:100vh;background:#F4F6F9;color:var(--navy,#0B1F3A);font-family:inherit;display:flex;flex-direction:column}
+.sg-head{display:flex;align-items:center;justify-content:space-between;padding:14px 20px;background:#fff;border-bottom:3px solid var(--blue,#0E8CF5)}
+.sg-head img{height:34px;width:auto}
+.sg-head span{font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:#5B6B80}
+.sg-wrap main{flex:1;padding:20px 14px 40px;display:flex;justify-content:center}
+.sg-card{background:#fff;border-radius:14px;box-shadow:0 1px 3px rgba(11,31,58,.08);padding:26px 22px;width:100%;max-width:640px}
+.sg-card h1{font-size:26px;line-height:1.2;margin:4px 0 10px}
+.sg-card p{line-height:1.55;margin:0 0 12px}
+.sg-kicker{font-size:13px;color:var(--blue-deep,#0A6FCB);font-weight:600;margin:0}
+.sg-muted{color:#5B6B80;font-size:14px}
+.sg-center{text-align:center;margin-top:10px}
+.sg-step{border-top:1px solid #E3E7EC;margin-top:22px;padding-top:18px}
+.sg-step h2{font-size:17px;margin:0 0 8px;display:flex;align-items:center;gap:10px}
+.sg-step h2 span{width:26px;height:26px;border-radius:50%;background:var(--blue,#0E8CF5);color:#fff;font-size:13px;display:inline-flex;align-items:center;justify-content:center}
+.sg-docs{list-style:none;padding:0;margin:10px 0 0}
+.sg-docs li{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 14px;border:1px solid #E3E7EC;border-radius:10px;margin-bottom:8px;font-size:15px}
+.sg-docs li.done{border-color:#BFE5CF;background:#F2FAF5}
+.sg-btn{appearance:none;border:0;border-radius:8px;background:var(--blue,#0E8CF5);color:#fff;font-weight:600;font-size:15px;padding:11px 18px;cursor:pointer;text-decoration:none;white-space:nowrap;display:inline-block}
+.sg-btn:disabled{opacity:.45;cursor:not-allowed}
+.sg-btn-ghost{background:#fff;color:var(--blue-deep,#0A6FCB);border:1px solid #C9D6E5}
+.sg-btn-danger{background:#B4232C}
+.sg-btn-big{width:100%;padding:15px;font-size:17px;margin-top:14px}
+.sg-link{background:none;border:0;color:var(--blue-deep,#0A6FCB);text-decoration:underline;cursor:pointer;font-size:14px;padding:4px}
+.sg-row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.sg-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.sg-grid .full{grid-column:1/-1}
+.sg-grid label,.sg-label{display:flex;flex-direction:column;gap:5px;font-size:13px;color:#5B6B80;margin-bottom:10px}
+.sg-card input:not([type=checkbox]),.sg-card textarea{font:inherit;font-size:16px;padding:11px 12px;border:1px solid #C9D6E5;border-radius:8px;color:var(--navy,#0B1F3A);background:#fff}
+.sg-tabs{display:inline-flex;border:1px solid #C9D6E5;border-radius:8px;overflow:hidden;margin:4px 0 10px}
+.sg-tabs button{border:0;background:#fff;padding:8px 18px;font-size:14px;cursor:pointer;color:#5B6B80}
+.sg-tabs button.on{background:var(--blue-pale,#E9F4FE);color:var(--blue-deep,#0A6FCB);font-weight:600}
+.sg-pad{position:relative;height:170px;border:2px dashed #C9D6E5;border-radius:10px;background:#FCFDFE}
+.sg-pad canvas{width:100%;height:100%;touch-action:none;display:block;cursor:crosshair}
+.sg-pad-hint{position:absolute;left:0;right:0;top:50%;transform:translateY(-50%);text-align:center;color:#A3B0C0;pointer-events:none;font-size:14px}
+.sg-pad .sg-link{position:absolute;right:6px;bottom:4px}
+.sg-typed{display:flex;align-items:center;padding:0 18px;font-size:46px;overflow:hidden;white-space:nowrap;border-style:solid}
+.sg-check{display:flex;gap:10px;align-items:flex-start;font-size:14px;line-height:1.5;margin:14px 0 0;cursor:pointer}
+.sg-check input{margin-top:3px;width:18px;height:18px;flex:0 0 auto}
+.sg-error{color:#B4232C;font-size:14px;margin-top:10px}
+.sg-decline{margin-top:26px;border-top:1px solid #E3E7EC;padding-top:14px;text-align:center}
+.sg-decline .sg-label{text-align:left}
+.sg-tick{width:56px;height:56px;border-radius:50%;background:#E9F7EF;color:#1F9254;font-size:30px;display:flex;align-items:center;justify-content:center;margin-bottom:8px}
+.sg-foot{font-size:11.5px;color:#7A8899;text-align:center;padding:16px}
+@media (max-width:520px){.sg-grid{grid-template-columns:1fr}.sg-card{padding:22px 16px}.sg-card h1{font-size:22px}.sg-docs li{flex-direction:column;align-items:stretch}.sg-docs li .sg-btn{text-align:center}}

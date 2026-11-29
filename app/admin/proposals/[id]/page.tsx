@@ -42,6 +42,12 @@ const EVENT_TEXT: Record<string, string> = {
   approval_emailed: "Approval emailed to the rep",
   approval_record_saved: "Approval record saved to the deal folder",
   resubmitted: "Resubmitted from DCF",
+  esign_sent: "Sent for e-signature",
+  esign_signed: "E-signed",
+  esign_declined: "Declined to e-sign",
+  esign_reminder: "E-signature reminder sent",
+  esign_voided: "E-signature request cancelled",
+  esign_completed: "E-signature completed – signed copies filed",
 };
 
 export default function ProposalPage() {
@@ -160,6 +166,9 @@ function ProposalInner() {
         )}
         {["approved", "accepted"].includes(status) && p.uw_decision === "approve" && (
           <DocumentsPanel id={id} p={p} onDone={load} setError={setError} setOk={setOk} />
+        )}
+        {["approved", "accepted", "on_book"].includes(status) && (p.extras?.docs?.sign_pack || p.extras?.docs) && (
+          <SigningPanel id={id} p={p} onChanged={load} />
         )}
         {status === "approved" && (
           <RatePanel p={p} busy={busy === "set_rate"} onSave={(v) => act("set_rate", v, "Rate saved.")} />
@@ -625,6 +634,282 @@ function DocumentsPanel({ id, p, onDone, setError, setOk }: { id: string; p: P; 
           <ul className="pp-events">{done.files.map((f: any) => <li key={f.link}><span><a href={f.link} target="_blank" rel="noreferrer">{f.name}</a></span></li>)}</ul>
           {done.skipped.map((m: string) => <p key={m} className="admin-field-hint">{m}</p>)}
         </div>
+      )}
+    </div>
+  );
+}
+
+/* ---------- e-signature ---------- */
+
+type Recip = { id: string; role: string; name: string; email: string; status: string; sent_at: string | null; viewed_at: string | null; signed_at: string | null; declined_at: string | null; decline_reason: string | null; witness_for: string | null; reminders: number; signed_ip: string | null; identity_checked_at: string | null; check_attempts: number };
+type Envelope = { id: string; created_at: string; status: string; created_by: string; agreement_number: string; documents: Array<{ key: string; title: string; file_name: string; signed_path?: string; drive_link?: string | null; sealed?: boolean }>; recipients: Recip[]; history_intact: boolean; completed_at: string | null; decline_reason: string | null; void_reason: string | null; expires_at: string };
+
+const ROLE_NAME: Record<string, string> = { hirer: "Hirer", co_hirer: "Second signatory", guarantor: "Guarantor", witness: "Witness", owner: "Future FG" };
+const SIGN_STATUS: Record<string, [string, string]> = {
+  waiting: ["Not sent yet", "#7A8899"],
+  sent: ["Emailed", "#0A6FCB"],
+  viewed: ["Opened", "#C4933B"],
+  signed: ["Signed", "#1F9254"],
+  declined: ["Declined", "#B4232C"],
+};
+const ENV_STATUS: Record<string, [string, string]> = {
+  sent: ["Out for signature", "#0A6FCB"],
+  completed: ["Completed", "#1F9254"],
+  declined: ["Declined", "#B4232C"],
+  voided: ["Cancelled", "#7A8899"],
+};
+const when = (v: string | null) => (v ? new Date(v).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "");
+const pill = (label: string, color: string) => (
+  <span style={{ display: "inline-block", fontSize: 11.5, fontWeight: 600, color, border: `1px solid ${color}`, borderRadius: 20, padding: "2px 9px", whiteSpace: "nowrap" }}>{label}</span>
+);
+
+function SigningPanel({ id, p, onChanged }: { id: string; p: P; onChanged: () => void }) {
+  const pack = p.extras?.docs?.sign_pack as
+    | { version: number; hp: { file_name: string; signatory_name: string; signatory_position: string; email: string; phone: string } | null; guarantees: Array<{ file_name: string; name: string; dob: string; address: string }> }
+    | null
+    | undefined;
+  const [envs, setEnvs] = useState<Envelope[] | null>(null);
+  const [busy, setBusy] = useState("");
+  const [err, setErr] = useState("");
+  const [msg, setMsg] = useState("");
+  const [composing, setComposing] = useState(false);
+  const [hirer, setHirer] = useState({ name: "", email: "", phone: "", position: "Director" });
+  const [co, setCo] = useState({ on: false, name: "", email: "", phone: "", position: "Director" });
+  const [gs, setGs] = useState<Array<{ include: boolean; email: string }>>([]);
+  const [owner, setOwner] = useState({ name: "", email: "", position: "Managing Director" });
+  const [message, setMessage] = useState("");
+
+  const call = useCallback(async (action: string, extra: Record<string, unknown> = {}) => {
+    const res = await fetch(`/api/admin/proposals/${id}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...adminHeaders() },
+      body: JSON.stringify({ action, ...extra }),
+    });
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.error || "That didn't work");
+    return json;
+  }, [id]);
+
+  const refresh = useCallback(async () => {
+    try {
+      const { envelopes } = await call("esign_list");
+      setEnvs(envelopes);
+    } catch (e: any) {
+      setErr(e.message);
+      setEnvs([]);
+    }
+  }, [call]);
+  useEffect(() => {
+    refresh();
+  }, [refresh]);
+
+  const startCompose = async () => {
+    setComposing(true);
+    setHirer({ name: pack?.hp?.signatory_name || "", email: pack?.hp?.email || p.customer_email || "", phone: pack?.hp?.phone || "", position: pack?.hp?.signatory_position || "Director" });
+    setGs((pack?.guarantees || []).map(() => ({ include: true, email: "" })));
+    try {
+      const res = await fetch("/api/admin/me", { headers: adminHeaders(), cache: "no-store" });
+      const me = await res.json();
+      setOwner((o) => ({ ...o, name: o.name || me.name || "", email: o.email || me.email || "" }));
+    } catch {
+      /* fill by hand */
+    }
+  };
+
+  const run = async (key: string, fn: () => Promise<unknown>, done: string) => {
+    setBusy(key);
+    setErr("");
+    setMsg("");
+    try {
+      await fn();
+      setMsg(done);
+      await refresh();
+      onChanged();
+    } catch (e: any) {
+      setErr(e.message);
+    } finally {
+      setBusy("");
+    }
+  };
+
+  const send = () =>
+    run(
+      "send",
+      async () => {
+        const out = await call("esign_send", {
+          input: {
+            hirer,
+            co_hirer: co.on ? co : null,
+            guarantors: gs.map((g, index) => ({ index, ...g })).filter((g) => g.include).map(({ index, email }) => ({ index, email })),
+            owner,
+            message,
+          },
+        });
+        setComposing(false);
+        if (out.failures?.length) throw new Error(`Created, but some emails failed: ${out.failures.join(" ")} Use Resend once fixed.`);
+      },
+      "Sent. Each signer has their own link by email; you'll be emailed to countersign once everyone else has signed."
+    );
+
+  const open = (envelopeId: string, key: string) =>
+    run(`link-${envelopeId}-${key}`, async () => {
+      const { url } = await call("esign_link", { envelope_id: envelopeId, key });
+      window.open(url, "_blank", "noopener");
+    }, "");
+
+  const active = envs?.find((e) => e.status === "sent");
+  const latestDone = envs?.find((e) => e.status === "completed");
+
+  return (
+    <div className="page-panel">
+      <h2>E-signature</h2>
+      <div className="panel-sub">
+        Sends the raised agreement and guarantees to sign online. Guarantors name a witness who signs after them; Future FG countersigns last. Signed copies, each with a Final Audit Report, go into the deal's Drive folder and to every signer.
+      </div>
+      {err && <div className="admin-error" role="alert">{err}</div>}
+      {msg && <div className="admin-ok">{msg}</div>}
+      {envs === null && <p>Loading…</p>}
+
+      {envs?.map((e) => {
+        const [label, color] = ENV_STATUS[e.status] || [e.status, "#7A8899"];
+        const ownerSignedStuck = e.status === "sent" && e.recipients.some((r) => r.role === "owner" && r.status === "signed");
+        return (
+          <div key={e.id} style={{ border: "1px solid var(--rule)", borderRadius: 10, padding: 14, marginTop: 12 }}>
+            <div style={{ display: "flex", justifyContent: "space-between", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
+              <div>
+                {pill(label, color)}{" "}
+                <span style={{ fontSize: 13, color: "var(--slate)" }}>
+                  sent {when(e.created_at)} by {e.created_by}
+                  {e.completed_at ? ` · completed ${when(e.completed_at)}` : ""}
+                  {e.status === "sent" ? ` · link expires ${when(e.expires_at)}` : ""}
+                </span>
+              </div>
+              <span style={{ fontSize: 12, color: e.history_intact ? "#1F9254" : "#B4232C" }}>{e.history_intact ? "✓ History verified" : "⚠ History doesn't verify"}</span>
+            </div>
+            {e.decline_reason && <p className="admin-field-hint" style={{ color: "#B4232C" }}>Declined – {e.decline_reason}</p>}
+            {e.void_reason && <p className="admin-field-hint">Cancelled – {e.void_reason}</p>}
+            <table style={{ width: "100%", fontSize: 13, borderCollapse: "collapse", marginTop: 10 }}>
+              <tbody>
+                {e.recipients.map((r) => {
+                  const [sl, sc] = SIGN_STATUS[r.status] || [r.status, "#7A8899"];
+                  const forName = r.witness_for ? e.recipients.find((x) => x.id === r.witness_for)?.name : null;
+                  return (
+                    <tr key={r.id} style={{ borderTop: "1px solid var(--rule)" }}>
+                      <td style={{ padding: "8px 6px 8px 0", verticalAlign: "top" }}>
+                        <strong>{r.name}</strong>
+                        <div style={{ color: "var(--slate)" }}>{ROLE_NAME[r.role] || r.role}{forName ? ` for ${forName}` : ""} · {r.email}</div>
+                        {r.check_attempts >= 5 && !r.identity_checked_at && <div style={{ color: "#B4232C" }}>Locked after 5 wrong dates of birth – Resend unlocks it.</div>}
+                      </td>
+                      <td style={{ padding: "8px 6px", verticalAlign: "top", whiteSpace: "nowrap" }}>
+                        {pill(sl, sc)}
+                        <div style={{ color: "var(--slate)", fontSize: 12, marginTop: 3 }}>
+                          {r.signed_at ? when(r.signed_at) : r.viewed_at ? `opened ${when(r.viewed_at)}` : r.sent_at ? `emailed ${when(r.sent_at)}` : ""}
+                          {r.reminders ? ` · ${r.reminders} reminder${r.reminders === 1 ? "" : "s"}` : ""}
+                        </div>
+                      </td>
+                      <td style={{ padding: "8px 0", verticalAlign: "top", textAlign: "right" }}>
+                        {e.status === "sent" && ["sent", "viewed"].includes(r.status) && (
+                          <button disabled={!!busy} onClick={() => run(`resend-${r.id}`, () => call("esign_resend", { envelope_id: e.id, recipient_id: r.id }), `New link emailed to ${r.name}.`)}>
+                            {busy === `resend-${r.id}` ? "Sending…" : "Resend"}
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+            <ul className="pp-events" style={{ marginTop: 8 }}>
+              {e.documents.map((d) => (
+                <li key={d.key}>
+                  <span>{d.signed_path ? "✓ " : ""}{d.title}{d.sealed ? " · sealed" : ""}</span>
+                  <span style={{ display: "flex", gap: 10 }}>
+                    {d.drive_link && <a href={d.drive_link} target="_blank" rel="noreferrer">Drive ↗</a>}
+                    <a href="#" onClick={(ev) => { ev.preventDefault(); open(e.id, d.key); }}>{d.signed_path ? "Signed copy" : "Original"}</a>
+                  </span>
+                </li>
+              ))}
+            </ul>
+            {e.status === "sent" && (
+              <div className="pp-btns">
+                {ownerSignedStuck && (
+                  <button className="primary" disabled={!!busy} onClick={() => run("finalise", () => call("esign_finalise", { envelope_id: e.id }), "Completed.")}>
+                    {busy === "finalise" ? "Completing…" : "Finish completing"}
+                  </button>
+                )}
+                <button
+                  disabled={!!busy}
+                  onClick={() => {
+                    const reason = window.prompt("Why are you cancelling this signature request?");
+                    if (reason !== null) run("void", () => call("esign_void", { envelope_id: e.id, reason }), "Cancelled. The links no longer work.");
+                  }}
+                >
+                  Cancel request
+                </button>
+              </div>
+            )}
+          </div>
+        );
+      })}
+
+      {envs && !active && (
+        !pack ? (
+          <p className="admin-field-hint" style={{ marginTop: 10 }}>Raise the documents (again) above to make them ready to send for signature.</p>
+        ) : !composing ? (
+          <div className="pp-btns">
+            <button className={latestDone ? "" : "primary"} onClick={startCompose}>{latestDone ? "Send again for signature" : "Send for signature"}</button>
+          </div>
+        ) : (
+          <div style={{ marginTop: 12 }}>
+            {pack.hp && (
+              <>
+                <h3 style={{ margin: "6px 0", fontSize: 14 }}>Hirer – signs {pack.hp.file_name}</h3>
+                <div className="admin-form">
+                  <div><label>Signatory name</label><input value={hirer.name} onChange={(e) => setHirer({ ...hirer, name: e.target.value })} /></div>
+                  <div><label>Email</label><input type="email" value={hirer.email} onChange={(e) => setHirer({ ...hirer, email: e.target.value })} /></div>
+                  <div><label>Position</label><input value={hirer.position} onChange={(e) => setHirer({ ...hirer, position: e.target.value })} /></div>
+                  <div><label>Mobile</label><input value={hirer.phone} onChange={(e) => setHirer({ ...hirer, phone: e.target.value })} /></div>
+                </div>
+                <label style={{ display: "block", margin: "8px 0", fontSize: 13 }}>
+                  <input type="checkbox" checked={co.on} onChange={(e) => setCo({ ...co, on: e.target.checked })} /> A second director also signs the agreement
+                </label>
+                {co.on && (
+                  <div className="admin-form">
+                    <div><label>Second signatory name</label><input value={co.name} onChange={(e) => setCo({ ...co, name: e.target.value })} /></div>
+                    <div><label>Email</label><input type="email" value={co.email} onChange={(e) => setCo({ ...co, email: e.target.value })} /></div>
+                    <div><label>Position</label><input value={co.position} onChange={(e) => setCo({ ...co, position: e.target.value })} /></div>
+                    <div><label>Mobile</label><input value={co.phone} onChange={(e) => setCo({ ...co, phone: e.target.value })} /></div>
+                  </div>
+                )}
+              </>
+            )}
+            {!!pack.guarantees.length && (
+              <>
+                <h3 style={{ margin: "14px 0 6px", fontSize: 14 }}>Guarantors</h3>
+                <p className="admin-field-hint">Each guarantor confirms their date of birth before signing, then names a witness, who gets their own email. Use a personal email for each guarantor.</p>
+                {pack.guarantees.map((g, i) => (
+                  <div key={i} className="admin-form" style={{ marginTop: 6 }}>
+                    <div className="full"><label><input type="checkbox" checked={gs[i]?.include ?? true} onChange={(e) => setGs((x) => x.map((y, j) => (j === i ? { ...y, include: e.target.checked } : y)))} /> {g.name}{g.dob ? "" : " – no date of birth on file, so no identity check"}</label></div>
+                    <div className="full"><label>{g.name}'s email</label><input type="email" value={gs[i]?.email || ""} onChange={(e) => setGs((x) => x.map((y, j) => (j === i ? { ...y, email: e.target.value } : y)))} /></div>
+                  </div>
+                ))}
+              </>
+            )}
+            <h3 style={{ margin: "14px 0 6px", fontSize: 14 }}>Countersigns for Future FG</h3>
+            <div className="admin-form">
+              <div><label>Name</label><input value={owner.name} onChange={(e) => setOwner({ ...owner, name: e.target.value })} /></div>
+              <div><label>Email</label><input type="email" value={owner.email} onChange={(e) => setOwner({ ...owner, email: e.target.value })} /></div>
+              <div><label>Position</label><input value={owner.position} onChange={(e) => setOwner({ ...owner, position: e.target.value })} /></div>
+            </div>
+            <div className="admin-form">
+              <div className="full"><label>Note in the email to the hirer and guarantors (optional)</label><textarea rows={2} value={message} onChange={(e) => setMessage(e.target.value)} /></div>
+            </div>
+            <div className="pp-btns">
+              <button onClick={() => setComposing(false)} disabled={!!busy}>Back</button>
+              <button className="primary" onClick={send} disabled={!!busy}>{busy === "send" ? "Sending…" : "Send for signature"}</button>
+            </div>
+          </div>
+        )
       )}
     </div>
   );

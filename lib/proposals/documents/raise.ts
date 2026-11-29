@@ -106,6 +106,9 @@ export type RaiseResult = {
   files: Array<{ name: string; link: string }>;
   skipped: string[];
   version: number;
+  /** The agreement and guarantees as raised, kept so they can be sent for e-signature. */
+  sign_files: Array<{ kind: "hp" | "pg"; name: string; bytes: Uint8Array; guarantor?: { name: string; dob: string; address: string } }>;
+  signatory: { signatory_name: string; signatory_position: string; email: string; phone: string };
 };
 
 export async function raiseDocuments(supabase: SupabaseClient, p: P, actorName: string, input: RaiseInput): Promise<RaiseResult> {
@@ -145,10 +148,18 @@ export async function raiseDocuments(supabase: SupabaseClient, p: P, actorName: 
   const files: Array<{ name: string; link: string }> = [];
   const skipped: string[] = [];
   const pdf = "application/pdf";
+  const signFiles: RaiseResult["sign_files"] = [];
   const save = async (name: string, bytes: Uint8Array) => {
     const clean = winAnsi(name).replace(/[\\/]/g, "-");
     const up = await uploadDriveFile(token, folder.id, clean, pdf, bytes);
     files.push({ name: clean, link: up.link });
+    return clean;
+  };
+  const signatory = {
+    signatory_name: input.signatory_name || input.contact_name || input.guarantors?.[0]?.name || "",
+    signatory_position: input.signatory_position || "Director",
+    email: input.email?.trim() || "",
+    phone: input.phone || p.extras?.customer_phone || "",
   };
 
   // 1. Approval record
@@ -232,7 +243,8 @@ export async function raiseDocuments(supabase: SupabaseClient, p: P, actorName: 
         signatoryName: signatory,
         signatoryPosition: input.signatory_position || "Director",
       });
-      await save(`HP Agreement - ${companyName} - ${number}${tag}.pdf`, hp);
+      const name = await save(`HP Agreement - ${companyName} - ${number}${tag}.pdf`, hp);
+      signFiles.push({ kind: "hp", name, bytes: hp });
     }
   } else {
     skipped.push(`There is no ${PRODUCT_TITLE[product] || product} agreement template yet, so only the approval and guarantees were raised.`);
@@ -252,8 +264,9 @@ export async function raiseDocuments(supabase: SupabaseClient, p: P, actorName: 
       registeredOffice,
       registeredIn: company?.registeredIn === "Scotland" ? "Scotland" : "England",
     });
-    await save(`Personal Guarantee - ${g.name.trim()} - ${companyName} - ${number}${tag}.pdf`, bytes);
+    const name = await save(`Personal Guarantee - ${g.name.trim()} - ${companyName} - ${number}${tag}.pdf`, bytes);
+    signFiles.push({ kind: "pg", name, bytes, guarantor: { name: g.name.trim(), dob: g.dob || "", address: g.address || "" } });
   }
 
-  return { agreement_number: number, folder_link: folder.link, folder_name: folderName, files, skipped, version };
+  return { agreement_number: number, folder_link: folder.link, folder_name: folderName, files, skipped, version, sign_files: signFiles, signatory };
 }

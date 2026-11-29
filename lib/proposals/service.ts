@@ -13,6 +13,7 @@ import { saveApprovalRecord } from "./documents/approval-record";
 import { evaluatePayout, MANUAL_ITEMS, type PayoutState, type ManualKey } from "./payout-gate";
 import { runPayoutCheck, filesChangedSince } from "./documents/payout-read";
 import { documentsPrefill, raiseDocuments, reserveNumber, type RaiseInput } from "./documents/raise";
+import { createEnvelope, envelopesFor, resendTo, retryFinalise, signedLink, SignError, storeSignPack, voidEnvelope, type SendInput } from "../esign/service";
 
 export class ProposalError extends Error {
   status: number;
@@ -480,6 +481,14 @@ export async function applyAction(
       } catch (err: any) {
         throw new ProposalError(err?.message || "Could not raise the documents.", 502);
       }
+      // Keep this version's agreement and guarantees ready to send for e-signature.
+      let signPack = null;
+      let signPackError: string | null = null;
+      try {
+        signPack = result.sign_files.length ? await storeSignPack(supabase, id, result.version, result.sign_files, result.signatory) : null;
+      } catch (err: any) {
+        signPackError = err?.message || "Couldn't keep a copy for e-signature.";
+      }
       const extras = {
         ...(p.extras || {}),
         reserved_agreement_number: result.agreement_number,
@@ -490,6 +499,7 @@ export async function applyAction(
           raised_at: new Date().toISOString(),
           raised_by: who,
           files: [...((p.extras?.docs?.files as any[]) || []), ...result.files],
+          sign_pack: signPack,
         },
       };
       const { error } = await supabase.from("ffg_proposals").update(touch({ extras })).eq("id", id);
@@ -498,9 +508,45 @@ export async function applyAction(
         agreement_number: result.agreement_number,
         folder: result.folder_name,
         files: result.files.map((f) => f.name),
-        skipped: result.skipped,
+        skipped: signPackError ? [...result.skipped, `E-signature copy not saved: ${signPackError}`] : result.skipped,
       });
-      return { documents: result };
+      const { sign_files, signatory, ...documents } = result;
+      return { documents: { ...documents, skipped: signPackError ? [...result.skipped, `Not ready for e-signature: ${signPackError}`] : result.skipped } };
+    }
+
+    case "esign_list": {
+      return { envelopes: await envelopesFor(supabase, id) };
+    }
+
+    case "esign_send": {
+      requireStatus(p, ["approved", "accepted"], "send documents for signature");
+      if (p.uw_decision !== "approve") throw new ProposalError("Approve the proposal first.");
+      try {
+        return await createEnvelope(supabase, p, actor, (body.input || {}) as SendInput);
+      } catch (err: any) {
+        throw new ProposalError(err?.message || "Couldn't send for signature.", err instanceof SignError ? err.status : 502);
+      }
+    }
+
+    case "esign_resend":
+    case "esign_void":
+    case "esign_link":
+    case "esign_finalise": {
+      const envelopeId = String(body.envelope_id || "");
+      try {
+        if (action === "esign_resend") {
+          await resendTo(supabase, id, envelopeId, String(body.recipient_id || ""), who);
+          return {};
+        }
+        if (action === "esign_void") {
+          await voidEnvelope(supabase, id, envelopeId, who, String(body.reason || ""));
+          return {};
+        }
+        if (action === "esign_finalise") return { completed: await retryFinalise(supabase, id, envelopeId) };
+        return { url: await signedLink(supabase, id, envelopeId, String(body.key || "")) };
+      } catch (err: any) {
+        throw new ProposalError(err?.message || "That didn't work.", err instanceof SignError ? err.status : 500);
+      }
     }
 
     case "acceptance_draft": {

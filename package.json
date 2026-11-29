@@ -12,6 +12,9 @@
   },
   "dependencies": {
     "@kenjiuno/msgreader": "^1.29.0",
+    "@signpdf/placeholder-pdf-lib": "^3.4.0",
+    "@signpdf/signer-p12": "^3.4.0",
+    "@signpdf/signpdf": "^3.4.0",
     "@supabase/ssr": "^0.5.1",
     "@supabase/supabase-js": "^2.45.4",
     "next": "14.2.5",
