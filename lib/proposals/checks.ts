@@ -260,10 +260,14 @@ export async function dataChecks(
 
   // Our own book: is this an existing customer, and what do they already owe us?
   if (p.company_name) {
+    // Narrow the search on the first word only: customer names are stored with
+    // spaces ("Seymour Hire Limited"), so a space-stripped string never matches.
+    // The exact (normalised) comparison below picks the right customer.
+    const firstWord = (p.company_name.toLowerCase().match(/[a-z0-9]+/) || [""])[0];
     const { data: customers } = await supabase
       .from("customers")
       .select("id, company_name")
-      .ilike("company_name", `%${normName(p.company_name).slice(0, 12)}%`);
+      .ilike("company_name", `%${firstWord}%`);
     const wanted = normName(p.company_name);
     const match = (customers || []).find((c) => normName(c.company_name) === wanted);
     if (!match) {
